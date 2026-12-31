@@ -5,7 +5,7 @@ use zkb_core::{ContentHash, Tag, parser::tag::rename_inline_tag};
 use zkb_notes::crud::NoteService;
 use zkb_storage::StorageResult;
 
-use crate::Result;
+use crate::{Error, Result};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TagWithCount {
@@ -65,11 +65,16 @@ pub struct TagRenameOutput {
 }
 
 pub fn tag_rename(vault: &zkb_storage::Vault, args: TagRenameArgs) -> Result<TagRenameOutput> {
+    let old = Tag::normalize(args.old);
+    let new = Tag::normalize(args.new);
+    if !Tag::is_valid_name(&new) {
+        return Err(Error::Notes(zkb_notes::NotesError::InvalidInput(format!(
+            "invalid tag name {new:?}: must start with a letter and contain only letters, numbers, '-', or '_'"
+        ))));
+    }
     let _guard = vault.lock_for_write()?;
     let db = vault.db();
     let tags = db.tags();
-    let old = Tag::normalize(args.old);
-    let new = Tag::normalize(args.new);
     if old == new {
         return Ok(TagRenameOutput {
             renamed: tags.get_by_name(&old)?.is_some(),
@@ -228,6 +233,29 @@ mod tests {
         assert_eq!(source.tags, ["old"]);
         assert_eq!(source.content, "#old");
         assert!(notes.mirror_audit()?.stale.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn rename_rejects_invalid_target_before_touching_notes() -> TestResult {
+        let (_dir, vault) = setup()?;
+        let notes = NoteService::new(&vault);
+        create(&notes, "Source", "#old", &[])?;
+
+        for bad in ["two words", "1st", "a/b", ""] {
+            let err = rename(&vault, "old", bad)
+                .err()
+                .ok_or_else(|| format!("rename to {bad:?} unexpectedly succeeded"))?;
+            assert!(
+                err.to_string().contains("invalid tag name"),
+                "{bad:?}: {err}"
+            );
+        }
+
+        let note = notes.get("source")?.ok_or("missing source note")?;
+        assert_eq!(note.content, "#old");
+        assert_eq!(note.tags, ["old"]);
+        assert!(vault.db().tags().get_by_name("old")?.is_some());
         Ok(())
     }
 }
