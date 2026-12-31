@@ -217,13 +217,13 @@ fn parse_note_type(s: &str) -> Result<NoteType> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{NoteCreateArgs, note_create, note_list};
     use zkb_storage::{Vault, VaultConfig};
 
     #[test]
-    fn note_list_sorts_by_title_creation_or_last_update() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = Vault::init(dir.path(), VaultConfig::default()).unwrap();
+    fn note_list_sort_orders() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let vault = Vault::init(dir.path(), VaultConfig::default())?;
 
         // Fix the timestamps so the three orders differ even on coarse clocks.
         for (title, created, updated) in [("Bravo", 1, 6), ("Alpha", 2, 4), ("Charlie", 3, 5)] {
@@ -234,20 +234,15 @@ mod tests {
                     content: title.into(),
                     ..Default::default()
                 },
-            )
-            .unwrap();
-            vault
-                .db()
-                .conn()
-                .execute(
-                    "UPDATE notes SET created_at = ?1, updated_at = ?2 WHERE id = ?3",
-                    [
-                        format!("2026-01-{created:02}T00:00:00Z"),
-                        format!("2026-01-{updated:02}T00:00:00Z"),
-                        note.id,
-                    ],
-                )
-                .unwrap();
+            )?;
+            vault.db().conn().execute(
+                "UPDATE notes SET created_at = ?1, updated_at = ?2 WHERE id = ?3",
+                [
+                    format!("2026-01-{created:02}T00:00:00Z"),
+                    format!("2026-01-{updated:02}T00:00:00Z"),
+                    note.id,
+                ],
+            )?;
         }
 
         for (input, expected) in [
@@ -256,10 +251,11 @@ mod tests {
             (r#"{"sort":"updated"}"#, ["Bravo", "Charlie", "Alpha"]),
             ("{}", ["Bravo", "Charlie", "Alpha"]),
         ] {
-            let args = serde_json::from_str(input).unwrap();
-            let result = note_list(&vault, args).unwrap();
+            let args = serde_json::from_str(input)?;
+            let result = note_list(&vault, args)?;
             let titles: Vec<_> = result.notes.iter().map(|n| n.title.as_str()).collect();
             assert_eq!(titles, expected, "{input}");
         }
+        Ok(())
     }
 }
